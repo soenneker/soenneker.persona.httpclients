@@ -16,9 +16,9 @@ public sealed class PersonaOpenApiHttpClient : IPersonaOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _clientId = $"{nameof(PersonaOpenApiHttpClient)}:{Guid.NewGuid():N}";
+    private readonly string _clientId = CreateCacheKey();
 
-    private const string _prodBaseUrl = "https://api.withpersona.com/api/v1";
+    private static readonly Uri _prodBaseAddress = new("https://api.withpersona.com/api/v1");
 
     public PersonaOpenApiHttpClient(IHttpClientCache httpClientCache, IConfiguration config)
     {
@@ -28,17 +28,18 @@ public sealed class PersonaOpenApiHttpClient : IPersonaOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_clientId, (config: _config, baseUrl: _config["Persona:ClientBaseUrl"] ?? _prodBaseUrl), static state =>
+        return _httpClientCache.Get(_clientId, _config, static config =>
         {
-            var apiKey = state.config.GetStringStrict("Persona:ApiKey");
-            string authHeaderName = state.config["Persona:AuthHeaderName"] ?? "Authorization";
-            string authHeaderValueTemplate = state.config["Persona:AuthHeaderValueTemplate"] ?? "Bearer {token}";
-            string authHeaderValue = authHeaderValueTemplate.Replace("{token}", apiKey, StringComparison.Ordinal);
-            string apiVersion = state.config["Persona:ApiVersion"] ?? "2025-12-08";
+            string? baseUrl = config["Persona:ClientBaseUrl"];
+            var apiKey = config.GetStringStrict("Persona:ApiKey");
+            string authHeaderName = config["Persona:AuthHeaderName"] ?? "Authorization";
+            string? template = config["Persona:AuthHeaderValueTemplate"];
+            string authHeaderValue = template is null ? "Bearer " + apiKey : template.Replace("{token}", apiKey, StringComparison.Ordinal);
+            string apiVersion = config["Persona:ApiVersion"] ?? "2025-12-08";
 
             return new HttpClientOptions
             {
-                BaseAddress = new Uri(state.baseUrl),
+                BaseAddress = baseUrl is null ? _prodBaseAddress : new Uri(baseUrl),
                 DefaultRequestHeaders = new Dictionary<string, string>
                 {
                     {authHeaderName, authHeaderValue},
@@ -46,6 +47,13 @@ public sealed class PersonaOpenApiHttpClient : IPersonaOpenApiHttpClient
                 }
             };
         }, cancellationToken);
+    }
+
+    private static string CreateCacheKey()
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.NewGuid().TryWriteBytes(bytes);
+        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
     }
 
     public void Dispose()
